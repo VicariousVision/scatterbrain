@@ -49,16 +49,16 @@ Validation requires generic overlap < size, legal minimum ≤ target ≤ hard ma
 
 `OLLAMA_MAX_PARALLEL` is read directly by `ollama_client.py` (default `1`).
 
-## `main.py`
+## `container.py` and `main.py`
 
-The FastAPI lifespan uses the required module-level router injection convention:
+`main.py` only creates the app, CORS and routers. Its lifespan calls `container.build_container(settings)`, stores the `Container` on `app.state.container` and closes it at shutdown. `build_container`:
 
-1. Build `OllamaClient` from validated settings and perform a non-fatal health check.
-2. Select the embedding provider.
-3. Initialize `VectorStore`; schema/provider failures abort startup without deleting data.
-4. Initialize/migrate `DocumentDB` and fail stale `processing` records.
-5. Create `DocumentService`, one `RetrievalService`, and `ChatService(retrieval_service=...)`.
-6. Register services through `documents.set_services`, `chat.set_services`, and `search.set_services`.
-7. Close the vector connection at shutdown.
+1. Builds `OllamaClient` from validated settings and performs a non-fatal health check.
+2. Selects the embedding provider.
+3. Initializes `VectorStore`; schema/provider failures abort startup without deleting data.
+4. Initializes/migrates `DocumentDB` and fails stale `processing` records.
+5. Creates `DocumentService`, one `RetrievalService`, the chat LLM (`services/llm_factory.py`, which pairs the client with its prompt module, context size and thinking flag) and `ChatService`.
+
+A relative `SQLITE_DB_PATH` is resolved against `backend/`, so the same database is used wherever the server is started.
 
 CORS currently allows every origin and endpoints have no authentication. Keep the service local or add an authenticated reverse proxy before network exposure.

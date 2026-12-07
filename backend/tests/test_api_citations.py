@@ -1,4 +1,4 @@
-"""Backward-compatible chat/search model and router citation tests."""
+"""Chat/search model and router citation tests."""
 
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
@@ -25,8 +25,7 @@ def test_chat_router_serializes_structured_citations() -> None:
             citations=[Citation(filename="manual.pdf", clause_path="B.4(A)(i)", printed_page_start="98", label="B.4(A)(i), p. 98")],
         )
     )
-    chat.set_services(service)
-    result = asyncio.run(chat.chat_query(chat.ChatRequest(query="q")))
+    result = asyncio.run(chat.chat_query(chat.ChatRequest(query="q"), service))
     assert result.response == "R2 million"
     assert result.retrieved_chunks == 1
     assert result.citations[0].label == "B.4(A)(i), p. 98"
@@ -40,8 +39,7 @@ def test_chat_router_maps_llm_error_to_generic_503() -> None:
 
     service = MagicMock()
     service.query = AsyncMock(side_effect=GeminiClientError("quota"))
-    chat.set_services(service)
     with pytest.raises(HTTPException) as info:
-        asyncio.run(chat.chat_query(chat.ChatRequest(query="q")))
+        asyncio.run(chat.chat_query(chat.ChatRequest(query="q"), service))
     assert info.value.status_code == 503
     assert "Ollama" not in info.value.detail

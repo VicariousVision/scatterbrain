@@ -1,7 +1,6 @@
 """Smoke harness orchestration/cleanup test with fake local clients."""
 
 import asyncio
-from pathlib import Path
 
 from models.content import ExtractedBlock, ExtractedPage, ParsedDocument, SourceSpan
 from tools import authorised_dealers_smoke as smoke

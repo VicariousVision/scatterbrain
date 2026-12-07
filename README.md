@@ -145,10 +145,12 @@ Existing flat chunks remain searchable after the additive schema migration, but 
 ```text
 scatterbrain/
 ├── backend/
-│   ├── main.py                    # FastAPI app entry point
+│   ├── main.py                    # FastAPI app, lifespan, routers
+│   ├── container.py               # Builds and wires all services at startup
 │   ├── config.py                  # .env-backed settings
 │   ├── models/                    # Pydantic API models
-│   ├── routers/                   # API endpoints
+│   ├── routers/                   # API endpoints (+ dependencies.py)
+│   ├── tools/                     # Dev utilities (smoke test, embedding plot)
 │   ├── services/
 │   │   ├── embedding_provider.py # Hugging Face/Ollama embedding backend
 │   │   ├── document_parser.py    # Page/block-aware PDF/TXT extraction
@@ -157,9 +159,14 @@ scatterbrain/
 │   │   ├── vector_store.py       # SQLite + sqlite-vec storage/search
 │   │   ├── ollama_client.py      # Ollama generation/embedding client
 │   │   ├── document_service.py   # Upload and structured ingestion pipeline
-│   │   └── chat_service.py       # Cited RAG query orchestration
+│   │   ├── chat_service.py       # Cited RAG query orchestration
+│   │   ├── ollama_prompt.py      # Prompt layouts (also gemini_prompt.py)
+│   │   ├── citations.py          # Citation labels and de-duplication
+│   │   ├── answer_evaluation.py  # Per-chunk similarity data for evaluation
+│   │   └── llm_factory.py        # Picks the chat client for LLM_PROVIDER
 │   └── requirements.txt
 ├── frontend/                      # Streamlit application
+├── evaluation/                    # RAGAS scoring and retrieval reports (docs/evaluation.md)
 ├── .env.example                   # Configuration template
 └── README.md
 ```
@@ -201,15 +208,16 @@ scatterbrain/
 
 ## Development
 
-The test tools (`pytest`, `hypothesis`) and the RAGAS notebook dependencies are in `backend/requirements-eval.txt`, which also includes the app requirements. Install them into the backend environment, then run the tests:
+The test tools (`pytest`, `hypothesis`) and the evaluation dependencies are in `backend/requirements-eval.txt`, which also includes the app requirements. Install them into the backend environment, then run all tests (backend, frontend, evaluation) from the repository root:
 
 ```powershell
 cd backend
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements-eval.txt
+cd ..
 pytest
 ```
 
-The RAGAS notebook (`ragas.ipynb`) uses the `backend/.venv` kernel and needs `GEMINI_API_KEY` in `.env` for its Gemini judge.
+To score answer quality with RAGAS or plot retrieval similarity, see [docs/evaluation.md](docs/evaluation.md). RAGAS needs `GEMINI_API_KEY` in `.env` for its Gemini judge.
 
 `backend/tools/authorised_dealers_smoke.py` needs the *Currency and Exchanges Manual for Authorised Dealers* PDF, which is not in the repository; supply your own copy with `--pdf`.

@@ -26,4 +26,5 @@ def test_failed_replacement_does_not_remove_prior_metadata() -> None:
     service = DocumentService(vector, db)
     asyncio.run(service._process_document("doc", "notes.txt", b"ordinary local text"))
     db.delete_by_filename_except.assert_not_called()
-    assert db.update_status.call_args.kwargs["status"] == "failed"
+    assert db.update_status.call_args.args[:2] == ("doc", "failed")
+    assert "embed failed" in db.update_status.call_args.kwargs["error"]

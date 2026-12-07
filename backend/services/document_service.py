@@ -119,7 +119,7 @@ class DocumentService:
                     chunk_count,
                 )
         except DocumentParsingError as exc:
-            self._update_status(
+            self._document_db.update_status(
                 document_id, "failed", error=f"Document parsing failed: {exc}"
             )
         except Exception as exc:
@@ -129,18 +129,4 @@ class DocumentService:
                 exc,
                 exc_info=True,
             )
-            self._update_status(document_id, "failed", error=str(exc))
-
-    def _update_status(
-        self,
-        document_id: str,
-        status: str,
-        error: Optional[str] = None,
-        chunk_count: Optional[int] = None,
-    ) -> None:
-        self._document_db.update_status(
-            document_id,
-            status=status,
-            error=error,
-            chunk_count=chunk_count,
-        )
+            self._document_db.update_status(document_id, "failed", error=str(exc))

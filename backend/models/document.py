@@ -47,9 +47,14 @@ class DocumentListItem(BaseModel):
     parser_version: str | None = None
     needs_reingestion: bool = False
 
+    @classmethod
+    def from_record(cls, record: DocumentRecord) -> "DocumentListItem":
+        """Project an internal record onto the public fields."""
+        return cls.model_validate(record.model_dump(include=set(cls.model_fields)))
+
 
 class SearchResultItem(BaseModel):
-    """Raw child search match with backward-compatible core fields."""
+    """Raw child search match with additive structured metadata."""
 
     chunk_id: str
     document_id: str
@@ -85,3 +90,30 @@ class SearchResultItem(BaseModel):
     relation: str | None = None
     governing_context: str | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @classmethod
+    def from_result(cls, result: dict[str, Any]) -> "SearchResultItem":
+        """Build an item from a ``RetrievalService.search`` result dict.
+
+        Hierarchy, page and relationship fields are copied from the result's
+        ``metadata`` by name, so new metadata fields only need a model field.
+        """
+        metadata = result.get("metadata") or {}
+        similarity = float(result.get("similarity", 0.0))
+        values: dict[str, Any] = {
+            name: metadata[name]
+            for name in cls.model_fields
+            if metadata.get(name) is not None
+        }
+        values.update(
+            chunk_id=str(result["id"]),
+            document_id=str(metadata.get("document_id") or ""),
+            filename=str(metadata.get("filename") or "unknown"),
+            chunk_index=int(metadata.get("chunk_index") or 0),
+            text=str(result.get("text") or ""),
+            similarity=similarity,
+            score=float(result.get("score", similarity)),
+            child_id=metadata.get("child_id") or result.get("id"),
+            metadata=metadata,
+        )
+        return cls.model_validate(values)

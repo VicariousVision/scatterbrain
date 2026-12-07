@@ -68,9 +68,17 @@ Important methods:
 
 ## ChatService
 
-`ChatService(vector_store, ollama_client, think=None, num_ctx=8192, retrieval_service=None)` uses hybrid retrieval when injected; omission adapts legacy vector search for compatibility/tests. It neutralizes document delimiter-like tags, escapes attributes, labels structured blocks with clause/page/revision/breadcrumb, includes only a short governing excerpt, and keeps a strict rank prefix within the model character budget.
+`ChatService(retrieval_service, llm_client, embedder=None, prompt=ollama_prompt, think=None, num_ctx=8192)` retrieves with the hybrid `RetrievalService`, keeps a strict rank prefix of contexts within the model character budget, asks the LLM and returns a `ChatResult`. The pieces live in separate modules:
 
-`query` returns `ChatResult(answer, contexts, citations)`. Its iterator preserves old two-value unpacking. Citations are deduplicated by legal location and correspond only to contexts actually presented to the model. `OllamaClientError` propagates to the router as HTTP 503.
+| Module | Job |
+| --- | --- |
+| `ollama_prompt.py`, `gemini_prompt.py` | Prompt layout per provider. Both expose `fixed_chars`, `format_document` and `build_messages`; they neutralize document delimiter-like tags and escape attributes. |
+| `prompt_utils.py` | Escaping shared by both prompt modules. |
+| `citations.py` | `format_citation_label` and `build_citations`: citations deduplicated by legal location, covering only contexts actually presented to the model. |
+| `answer_evaluation.py` | `build_evaluation`: per-chunk similarity data when `INCLUDE_EVAL_DATA=true`; never fails the chat. |
+| `llm_factory.py` | `create_chat_llm`: picks the client and its prompt module, context size and thinking flag for `LLM_PROVIDER`. |
+
+`query` returns `ChatResult(answer, contexts, citations, evaluation)`. An `LLMClientError` (Ollama or Gemini) propagates to the router as HTTP 503.
 
 ## Embeddings and Ollama
 

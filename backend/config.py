@@ -12,7 +12,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 # inside backend/. Resolve it relative to this file so settings load
 # correctly regardless of the process's current working directory
 # (e.g. running `uvicorn main:app` from inside backend/).
-_ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
+_BACKEND_DIR = Path(__file__).resolve().parent
+_ENV_FILE = _BACKEND_DIR.parent / ".env"
 
 
 class Settings(BaseSettings):
@@ -55,7 +56,8 @@ class Settings(BaseSettings):
     huggingface_embedding_batch_size: int = 32
     
     # SQLite + sqlite-vec settings
-    sqlite_db_path: str = "backend/scatterbrain.db"
+    # A relative path is resolved against backend/, not the working directory.
+    sqlite_db_path: str = "scatterbrain.db"
     
     # Generic TXT/unrelated-PDF fallback only. Legal documents use the
     # clause-first settings below and never apply blind overlap to peer rules.
@@ -114,6 +116,9 @@ class Settings(BaseSettings):
             raise ValueError(
                 "RETRIEVAL_CANDIDATE_POOL must be at least RETRIEVAL_TOP_K"
             )
+        db_path = Path(self.sqlite_db_path).expanduser()
+        if not db_path.is_absolute():
+            self.sqlite_db_path = str(_BACKEND_DIR / db_path)
         self.llm_provider = self.llm_provider.strip().lower()
         if self.llm_provider not in {"ollama", "gemini"}:
             raise ValueError("LLM_PROVIDER must be 'ollama' or 'gemini'")

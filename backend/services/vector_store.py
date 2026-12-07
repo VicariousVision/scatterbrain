@@ -14,13 +14,13 @@ import re
 import struct
 import sys
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Sequence
 
 import aiosqlite
 import sqlite_vec
 
 from config import settings
-from models.content import ChunkRecord, SourceSpan
+from models.content import ChunkRecord
 from services.embedding_provider import EmbeddingProvider
 
 logger = logging.getLogger(__name__)

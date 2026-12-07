@@ -2,10 +2,10 @@
 
 ## Deterministic suite
 
-From `backend/`:
+From the repository root (runs backend, frontend and evaluation tests):
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q
+.\backend\.venv\Scripts\python.exe -m pytest -q
 ```
 
 No deterministic legal-ingestion test contacts Ollama. Temporary real SQLite/sqlite-vec databases use fake deterministic embedders.
@@ -17,8 +17,10 @@ No deterministic legal-ingestion test contacts Ollama. Temporary real SQLite/sql
 | `test_legal_chunker.py`, `test_text_chunker.py` | hierarchy, cross-page clauses, exceptions, definitions, hard max, forced-only overlap, multi-page tables, BOP codes, generic LangChain fallback |
 | `test_vector_store.py`, `test_document_db.py` | additive legacy migration, full metadata, parent-only storage, rollback, replacement/deletion |
 | `test_retrieval_service.py` | exact identifier/amount ranking, deterministic diversification, continuation/list and cross-reference target expansion |
-| `test_chat_service.py`, `test_api_citations.py` | context budget/security, typed results, legal labels, additive API compatibility |
-| `test_frontend_citations.py` | printed/PDF ranges, revisions, fallback and duplicate safety |
+| `test_chat_service.py`, `test_chat_evaluation.py`, `test_gemini_prompt.py` | context budget/security, prompt layouts, typed results, evaluation data |
+| `test_api_routes.py`, `test_api_citations.py` | HTTP routes through `app.state.container`, document/search mapping, citation serialization |
+| `frontend/tests/` | upload file-type validation, citation label display |
+| `evaluation/tests/` | question datasets, answer cache, retrieval-report parsing |
 | `test_document_service.py` | structured orchestration and failed replacement behavior |
 
 Syntax/import validation from repository root:
@@ -34,14 +36,15 @@ Implementation verification selects local PDF pages 47–49 and 98–99 with `pa
 
 The separate live-Ollama smoke step must use only `http://localhost:11434`, an explicit temporary `VectorStore(db_path=...)`, and pre/post fingerprints of the configured user DB. It should ask the documented `B.4(A)(i)` allowance/proof question and record citations; it is intentionally not part of the deterministic suite.
 
-## RAGAS scores (`ragas.ipynb`)
+## Evaluation (`evaluation/`)
 
-Install `backend/requirements-eval.txt` into `backend/.venv`, open the repo-root `ragas.ipynb` with that kernel, paste question/answer/context samples into cell 2, and Run All. The judge is Gemini (`GEMINI_API_KEY` in `.env`), so pasted text is sent to Google.
+See [evaluation.md](evaluation.md).
 
-## `visualize_embeddings.py`
+## `tools/visualize_embeddings.py`
 
 ```powershell
-python visualize_embeddings.py --db scatterbrain.db --method pca --out-dir .
+cd backend
+python tools/visualize_embeddings.py --db scatterbrain.db --method pca --out-dir .
 ```
 
 This development utility reads child vectors joined to `document_chunks` and plots them. Optional plotting dependencies are not runtime requirements. Parents are intentionally absent from `vec_chunks`.

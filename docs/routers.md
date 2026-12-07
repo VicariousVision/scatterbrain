@@ -1,10 +1,10 @@
 # Routers (`backend/routers/`)
 
-Routers are thin and retain module-level singleton injection from `main.py`; no FastAPI `Depends` service wiring is used.
+Routers are thin. Each reads its service from `app.state.container` through a `Depends` function in `routers/dependencies.py` (`get_chat_service`, `get_document_service`, `get_retrieval_service`).
 
 | Router | Prefix | Injected service |
 | --- | --- | --- |
-| `health.py` | none | none |
+| `health.py` | none | `Container` (reports the chat LLM provider/model) |
 | `documents.py` | `/documents` | `DocumentService` |
 | `chat.py` | `/chat` | `ChatService` |
 | `search.py` | `/search` | `RetrievalService` |
@@ -19,7 +19,7 @@ Poll detail until `completed` or `failed`. Legacy completed rows may report `nee
 
 ## Chat
 
-`POST /chat/query` accepts the unchanged `{query, history}` body. `main.py` supplies validated `RETRIEVAL_TOP_K`; it is no longer hard-coded in the router.
+`POST /chat/query` accepts the unchanged `{query, history}` body. The router passes the validated `RETRIEVAL_TOP_K`.
 
 The response retains:
 

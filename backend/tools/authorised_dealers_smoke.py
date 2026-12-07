@@ -23,6 +23,7 @@ from fastapi import FastAPI
 
 from config import settings
 from routers import chat as chat_router
+from routers.dependencies import get_chat_service
 from services.chat_service import ChatService
 from services.document_parser import parse_document_structured
 from services.legal_chunker import chunk_parsed_document
@@ -189,15 +190,15 @@ async def run_smoke(
                 )
 
             chat_service = ChatService(
-                vector_store=store,
                 retrieval_service=retrieval,
-                ollama_client=client,
+                llm_client=client,
+                embedder=store,
                 think=False,
                 num_ctx=settings.ollama_num_ctx,
             )
-            chat_router.set_services(chat_service)
             app = FastAPI()
             app.include_router(chat_router.router)
+            app.dependency_overrides[get_chat_service] = lambda: chat_service
             api_started = time.perf_counter()
             async with httpx.AsyncClient(
                 transport=httpx.ASGITransport(app=app),

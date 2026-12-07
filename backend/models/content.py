@@ -7,7 +7,7 @@ source text or citations.
 
 from __future__ import annotations
 
-from typing import Any, Iterator, Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -320,7 +320,7 @@ class RetrievedContext(BaseModel):
 
 
 class ChatResult(BaseModel):
-    """Typed result from ``ChatService`` with tuple compatibility.
+    """Typed result from ``ChatService``.
 
     Parameters
     ----------
@@ -330,9 +330,6 @@ class ChatResult(BaseModel):
         Exactly the source contexts presented to the model.
     citations:
         Deduplicated citations for those contexts.
-
-    Iteration yields ``(answer, source_texts)`` so existing in-repository
-    callers that unpacked the historical two-tuple continue to work.
     """
 
     answer: str
@@ -344,12 +341,3 @@ class ChatResult(BaseModel):
     def source_texts(self) -> list[str]:
         """Exactly the source texts presented to the LLM."""
         return [context.source_text for context in self.contexts]
-
-    def __iter__(self) -> Iterator[Any]:
-        yield self.answer
-        yield self.source_texts
-
-    def __eq__(self, other: object) -> bool:
-        if isinstance(other, tuple) and len(other) == 2:
-            return (self.answer, self.source_texts) == other
-        return super().__eq__(other)

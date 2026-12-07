@@ -1,4 +1,4 @@
-# Test + RAGAS notebook (ragas.ipynb) dependencies, on top of the app requirements:
+# Test + evaluation (python -m evaluation, evaluation/notebooks) dependencies, on top of the app requirements:
 #   pip install -r requirements-eval.txt
 -r requirements.txt
 
@@ -9,4 +9,7 @@ ragas==0.4.3
 langchain-community==0.4.1
 # Gemini judge + embeddings for ragas.ipynb (4.4.0 keeps langchain-core 1.6.5).
 langchain-google-genai==4.4.0
+# Retrieval report (python -m evaluation report, retrieval_quality.ipynb).
+pandas>=2.2
+matplotlib>=3.9
 ipykernel==7.4.0

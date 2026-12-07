@@ -6,18 +6,12 @@ status, and displays the full document list.
 
 from __future__ import annotations
 
-import sys
 import time
 from pathlib import Path
 
 import streamlit as st
 
-# Ensure the frontend package root is on the path
-_frontend_root = Path(__file__).resolve().parent.parent
-if str(_frontend_root) not in sys.path:
-    sys.path.insert(0, str(_frontend_root))
-
-import api_client  # noqa: E402
+import api_client
 
 st.set_page_config(page_title="Upload Documents — Scatterbrain", layout="wide")
 st.title("📄 Upload Documents")
@@ -58,6 +52,8 @@ if uploaded_file is not None:
                 poll_interval_seconds = 2
                 max_polls = 150  # 5 minutes maximum
 
+                current_status = "processing"
+                status_record: dict = {}
                 with st.spinner("Processing document (parsing, chunking, embedding)…"):
                     for _ in range(max_polls):
                         status_record = api_client.get_document_status(document_id)
@@ -67,9 +63,7 @@ if uploaded_file is not None:
                             f"Status: **{current_status}**"
                         )
 
-                        if current_status == "completed":
-                            break
-                        if current_status == "failed":
+                        if current_status in ("completed", "failed"):
                             break
 
                         time.sleep(poll_interval_seconds)

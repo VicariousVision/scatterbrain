@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import List, Optional
 
 from config import settings
-from models.content import SCHEMA_VERSION
 from models.document import DocumentRecord
 
 logger = logging.getLogger(__name__)
@@ -130,15 +129,6 @@ class DocumentDB:
             ).fetchone()
             return self._row_to_record(row) if row else None
 
-    def get_by_filename(self, filename: str) -> List[DocumentRecord]:
-        """Return records sharing a filename, newest first."""
-        with self._get_connection() as conn:
-            rows = conn.execute(
-                "SELECT * FROM documents WHERE filename = ? ORDER BY uploaded_at DESC",
-                (filename,),
-            ).fetchall()
-            return [self._row_to_record(row) for row in rows]
-
     def list_all(self) -> List[DocumentRecord]:
         with self._get_connection() as conn:
             rows = conn.execute(
@@ -214,22 +204,20 @@ class DocumentDB:
             conn.commit()
             return cursor.rowcount or 0
 
-    def _row_to_record(self, row: sqlite3.Row) -> DocumentRecord:
-        keys = set(row.keys())
+    @staticmethod
+    def _row_to_record(row: sqlite3.Row) -> DocumentRecord:
         return DocumentRecord(
             document_id=row["document_id"],
             filename=row["filename"],
             uploaded_at=datetime.fromisoformat(row["uploaded_at"]),
             status=row["status"],
             error=row["error"],
-            chunk_count=int(row["chunk_count"] or 0) if "chunk_count" in keys else 0,
-            source_sha256=row["source_sha256"] if "source_sha256" in keys else None,
-            document_title=row["document_title"] if "document_title" in keys else None,
-            document_version=row["document_version"] if "document_version" in keys else None,
-            extraction_method=row["extraction_method"] if "extraction_method" in keys else None,
-            parser_version=row["parser_version"] if "parser_version" in keys else None,
-            schema_version=int(row["schema_version"] or 1) if "schema_version" in keys else 1,
-            needs_reingestion=bool(row["needs_reingestion"])
-            if "needs_reingestion" in keys
-            else True,
+            chunk_count=int(row["chunk_count"] or 0),
+            source_sha256=row["source_sha256"],
+            document_title=row["document_title"],
+            document_version=row["document_version"],
+            extraction_method=row["extraction_method"],
+            parser_version=row["parser_version"],
+            schema_version=int(row["schema_version"] or 1),
+            needs_reingestion=bool(row["needs_reingestion"]),
         )

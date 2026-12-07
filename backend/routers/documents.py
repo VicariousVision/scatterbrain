@@ -1,62 +1,40 @@
-"""Documents router.
-
-Exposes document upload, listing, retrieval, and deletion endpoints.
+"""Documents router: upload, list, fetch and delete documents.
 
 Endpoints
 ---------
-POST /documents/upload
-    Accept a multipart file upload, start background processing, return 202
-    with the generated ``document_id``.
-
-GET /documents
-    Return a JSON array of all document records.
-
-GET /documents/{document_id}
-    Return a single document record by ID, or 404 if not found.
-
-DELETE /documents/{document_id}
-    Delete a document and all its chunks.
+POST   /documents/upload          accept a PDF/TXT, process in background (202)
+GET    /documents/                list all documents, newest first
+GET    /documents/{document_id}   one document record, or 404
+DELETE /documents/{document_id}   delete a document and all its chunks
 """
 
 from __future__ import annotations
 
 import logging
+from pathlib import PurePath
 from typing import List
 
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 
 from models.document import DocumentListItem, UploadResponse
+from routers.dependencies import get_document_service
 from services.document_service import DocumentService
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/documents")
 
-# Module-level service singleton (registered by main.py at startup)
-_document_service: DocumentService | None = None
+SUPPORTED_EXTENSIONS = {".pdf", ".txt"}
 
 
-def set_services(document_service: DocumentService) -> None:
-    """Register the singleton service instance used by this router.
-    
-    Called once from ``backend/main.py`` during application startup.
-    
-    Parameters
-    ----------
-    document_service:
-        The application-wide DocumentService.
-    """
-    global _document_service
-    _document_service = document_service
-
-
-def _require_document_service() -> DocumentService:
-    if _document_service is None:
-        raise RuntimeError(
-            "DocumentService has not been initialised. "
-            "Call documents_router.set_services() from main.py."
+def _get_or_404(service: DocumentService, document_id: str):
+    record = service.get_document(document_id)
+    if record is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Document '{document_id}' not found.",
         )
-    return _document_service
+    return record
 
 
 @router.post(
@@ -66,88 +44,41 @@ def _require_document_service() -> DocumentService:
 )
 async def upload_document(
     file: UploadFile = File(...),
+    service: DocumentService = Depends(get_document_service),
 ) -> UploadResponse:
-    """Accept a multipart file upload and start background processing.
-    
-    Returns 202 Accepted immediately with the generated ``document_id``.
-    
-    Supported file types: PDF, TXT
-    """
-    svc = _require_document_service()
-    
-    # Validate file type
+    """Accept a PDF or TXT upload and start background processing."""
     filename = file.filename or "unknown"
-    if not (filename.lower().endswith(".pdf") or filename.lower().endswith(".txt")):
+    if PurePath(filename).suffix.lower() not in SUPPORTED_EXTENSIONS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Only PDF and TXT files are supported",
         )
-    
-    content = await file.read()
-    record = await svc.upload(filename=filename, content=content)
-    
+    record = await service.upload(filename=filename, content=await file.read())
     logger.info("Upload accepted: document_id=%s", record.document_id)
     return UploadResponse(document_id=record.document_id)
 
 
 @router.get("/", response_model=List[DocumentListItem])
-async def list_documents() -> List[DocumentListItem]:
+async def list_documents(
+    service: DocumentService = Depends(get_document_service),
+) -> List[DocumentListItem]:
     """Return all document records ordered by upload time (newest first)."""
-    svc = _require_document_service()
-    records = svc.list_documents()
-    return [
-        DocumentListItem(
-            document_id=r.document_id,
-            filename=r.filename,
-            uploaded_at=r.uploaded_at,
-            status=r.status,
-            error=r.error,
-            chunk_count=r.chunk_count,
-            source_sha256=r.source_sha256,
-            document_title=r.document_title,
-            document_version=r.document_version,
-            parser_version=r.parser_version,
-            needs_reingestion=r.needs_reingestion,
-        )
-        for r in records
-    ]
+    return [DocumentListItem.from_record(r) for r in service.list_documents()]
 
 
 @router.get("/{document_id}", response_model=DocumentListItem)
-async def get_document(document_id: str) -> DocumentListItem:
+async def get_document(
+    document_id: str, service: DocumentService = Depends(get_document_service)
+) -> DocumentListItem:
     """Return a single document record by ID."""
-    svc = _require_document_service()
-    record = svc.get_document(document_id)
-    if record is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Document '{document_id}' not found.",
-        )
-    return DocumentListItem(
-        document_id=record.document_id,
-        filename=record.filename,
-        uploaded_at=record.uploaded_at,
-        status=record.status,
-        error=record.error,
-        chunk_count=record.chunk_count,
-        source_sha256=record.source_sha256,
-        document_title=record.document_title,
-        document_version=record.document_version,
-        parser_version=record.parser_version,
-        needs_reingestion=record.needs_reingestion,
-    )
+    return DocumentListItem.from_record(_get_or_404(service, document_id))
 
 
 @router.delete("/{document_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
-async def delete_document(document_id: str) -> None:
+async def delete_document(
+    document_id: str, service: DocumentService = Depends(get_document_service)
+) -> None:
     """Delete a document and all its chunks from vector store and database."""
-    svc = _require_document_service()
-    record = svc.get_document(document_id)
-    if record is None:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Document '{document_id}' not found.",
-        )
-    
-    await svc.delete_document(document_id)
+    _get_or_404(service, document_id)
+    await service.delete_document(document_id)
     logger.info("Deleted document: %s", document_id)

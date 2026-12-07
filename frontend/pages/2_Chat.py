@@ -5,18 +5,10 @@ Provides a conversational interface for querying uploaded documents using RAG.
 
 from __future__ import annotations
 
-import sys
-from pathlib import Path
-
 import streamlit as st
 
-# Ensure the frontend package root is on the path
-_frontend_root = Path(__file__).resolve().parent.parent
-if str(_frontend_root) not in sys.path:
-    sys.path.insert(0, str(_frontend_root))
-
-import api_client  # noqa: E402
-from citation_format import unique_citation_labels  # noqa: E402
+import api_client
+from citation_format import unique_citation_labels
 
 st.title("💬 Chat with Your Documents")
 
@@ -53,15 +45,20 @@ with st.sidebar:
 
 st.subheader("Conversation")
 
-# Render all messages stored in session state
+
+def render_sources(citations: list[dict]) -> None:
+    """Show the cited source labels under an assistant message."""
+    labels = unique_citation_labels(citations)
+    if labels:
+        st.caption("Sources: " + " · ".join(labels))
+
+
 for message in st.session_state["messages"]:
     role = message.get("role", "user")
-    content = message.get("content", "")
     with st.chat_message(role):
-        st.markdown(content)
-        citation_labels = unique_citation_labels(message.get("citations") or [])
-        if role == "assistant" and citation_labels:
-            st.caption("Sources: " + " · ".join(citation_labels))
+        st.markdown(message.get("content", ""))
+        if role == "assistant":
+            render_sources(message.get("citations") or [])
 
 # ---------------------------------------------------------------------------
 # Query input and submission
@@ -86,16 +83,11 @@ if query:
                 assistant_response: str = result.get("response", "")
                 retrieved_chunks: int = result.get("retrieved_chunks", 0)
                 citations: list[dict] = result.get("citations") or []
-                citation_labels = unique_citation_labels(citations)
 
-                # Display the assistant's reply and additive legal sources.
                 st.markdown(assistant_response)
-                if citation_labels:
-                    st.caption("Sources: " + " · ".join(citation_labels))
+                render_sources(citations)
                 st.caption(f"_Retrieved {retrieved_chunks} relevant chunks_")
 
-                # Append both messages to session state. Historical two-field
-                # messages and older backends without citations remain valid.
                 st.session_state["messages"].append(
                     {"role": "user", "content": query}
                 )
@@ -111,7 +103,8 @@ if query:
                 error_msg = str(exc)
                 if "503" in error_msg:
                     st.error(
-                        "Ollama is unavailable. Make sure `ollama serve` is running."
+                        "The chat model is unavailable. If you use Ollama, make "
+                        "sure `ollama serve` is running."
                     )
                 else:
                     st.error(f"Error: {error_msg}")

@@ -1,14 +1,15 @@
 """Gemini-specific prompt layout (used only when LLM_PROVIDER=gemini).
 
 The system instruction holds the rules; the user content puts the documents
-first and the question last. The Ollama prompt in ``chat_service`` is separate
-and unchanged.
+first and the question last. The Ollama layout lives in ``ollama_prompt``.
 """
 
 from __future__ import annotations
 
-import re
-from typing import Any, Dict, List
+from typing import Dict, List
+
+from models.content import RetrievedContext
+from services.prompt_utils import escape_attr, neutralize
 
 REFUSAL_SENTENCE = "I can't find this in the provided documents."
 
@@ -39,24 +40,6 @@ Question: {query}"""
 
 NO_CONTEXT = "(No relevant documents found)"
 
-_DELIMITER_RE = re.compile(r"<(\s*/?\s*documents?\b)", re.IGNORECASE)
-
-
-def _neutralize(text: str) -> str:
-    return _DELIMITER_RE.sub(r"&lt;\1", text)
-
-
-def _escape_attr(value: str) -> str:
-    return (
-        value.replace("&", "&amp;")
-        .replace('"', "&quot;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace("\r", " ")
-        .replace("\n", " ")
-    )
-
-
 def fixed_chars(query: str) -> int:
     """Characters used by the system prompt and template around the context."""
     return len(GEMINI_SYSTEM_PROMPT) + len(
@@ -64,13 +47,13 @@ def fixed_chars(query: str) -> int:
     )
 
 
-def format_gemini_document(rank: int, result: Dict[str, Any]) -> str:
-    """Format one retrieved result as a ``<document>`` block."""
-    metadata = result.get("metadata") or {}
+def format_document(rank: int, context: RetrievedContext) -> str:
+    """Format one retrieved context as a ``<document>`` block."""
+    metadata = context.metadata
     chunk = metadata.get("chunk_index")
     attributes = {
         "id": str(rank),
-        "relation": str(result.get("relation") or "primary"),
+        "relation": context.relation,
         "source": str(metadata.get("filename") or "unknown"),
         "clause": str(metadata.get("clause_path") or metadata.get("section_id") or ""),
         "printed_page": str(metadata.get("printed_page_start") or ""),
@@ -78,22 +61,22 @@ def format_gemini_document(rank: int, result: Dict[str, Any]) -> str:
         "chunk": "?" if chunk is None else str(chunk),
     }
     attr_text = " ".join(
-        f'{name}="{_escape_attr(value)}"'
+        f'{name}="{escape_attr(value)}"'
         for name, value in attributes.items()
         if value or name in {"id", "relation", "source", "chunk"}
     )
     lines = [f"<document {attr_text}>"]
     governing = str(
-        result.get("governing_context") or metadata.get("governing_context") or ""
+        context.governing_context or metadata.get("governing_context") or ""
     ).strip()
     if governing:
-        lines.append(f"Governing context: {_neutralize(governing)}")
-    lines.append(f"Text: {_neutralize(str(result.get('text') or ''))}")
+        lines.append(f"Governing context: {neutralize(governing)}")
+    lines.append(f"Text: {neutralize(context.source_text)}")
     lines.append("</document>")
     return "\n".join(lines)
 
 
-def build_gemini_messages(blocks: List[str], query: str) -> List[Dict[str, str]]:
+def build_messages(blocks: List[str], query: str) -> List[Dict[str, str]]:
     """Return ``[system, user]`` messages from pre-formatted document blocks."""
     return [
         {"role": "system", "content": GEMINI_SYSTEM_PROMPT},

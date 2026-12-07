@@ -13,7 +13,7 @@ Pydantic API and internal transfer models only; no ORM/database behavior lives h
 | `ChunkRecord` | Parent/intermediate/navigation or searchable child with complete structured metadata |
 | `RetrievedContext` | Ranked source child, relationship, short governing context, metadata |
 | `Citation` | Additive API source/legal location and display label |
-| `ChatResult` | Typed answer, exactly-used contexts, citations; still unpacks as historical `(answer, source_texts)` |
+| `ChatResult` | Typed answer, exactly-used contexts, citations and optional evaluation data |
 
 `ChunkRecord` keeps `raw_text`, `source_text`, and `embedding_text` separate. `record_type="child"` requires `child_id`; non-child records require `parent_id`. Fields include source SHA/version, page ranges/revisions, section/clause paths, breadcrumb, relationship IDs, table/code/term data, cross-references, extraction method, parser version, and source spans.
 

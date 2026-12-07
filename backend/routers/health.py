@@ -1,28 +1,18 @@
-"""Health check router.
+"""Health check router: ``GET /health``."""
 
-Exposes GET /health which returns {"status": "ok"} with HTTP 200 when the
-backend is running, plus the active chat LLM provider and model.
+from fastapi import APIRouter, Depends
 
-Requirements: 8.4
-"""
-
-from fastapi import APIRouter, Request
+from container import Container
+from routers.dependencies import get_container
 
 router = APIRouter()
 
 
 @router.get("/health")
-async def health_check(request: Request) -> dict:
-    """Return a liveness response with the active chat LLM provider.
-
-    Returns
-    -------
-    dict
-        ``{"status": "ok", "llm_provider": ..., "llm_model": ...}``
-    """
-    state = request.app.state
+async def health_check(container: Container = Depends(get_container)) -> dict:
+    """Return liveness plus the active chat LLM provider and model."""
     return {
         "status": "ok",
-        "llm_provider": getattr(state, "llm_provider", "ollama"),
-        "llm_model": getattr(state, "llm_model", None),
+        "llm_provider": container.chat_llm.provider,
+        "llm_model": container.chat_llm.model,
     }

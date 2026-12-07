@@ -10,7 +10,8 @@ import pytest
 from config import settings
 from models.chat import ChatResponse
 from models.content import RetrievedContext
-from services.chat_service import ChatService, cosine_similarity, extract_cited_markers
+from services.answer_evaluation import cosine_similarity, extract_cited_markers
+from services.chat_service import ChatService
 
 
 def test_cosine_similarity() -> None:
@@ -53,7 +54,7 @@ def _service(embed: AsyncMock | None) -> ChatService:
     vector_store.embed_documents = embed
     client = MagicMock()
     client.chat = AsyncMock(return_value="x [1][3]")
-    return ChatService(vector_store=vector_store, llm_client=client, retrieval_service=retrieval)
+    return ChatService(retrieval_service=retrieval, llm_client=client, embedder=vector_store)
 
 
 def test_evaluation_items_and_citation_markers() -> None:
@@ -74,8 +75,8 @@ def test_evaluation_items_and_citation_markers() -> None:
 
 def test_gate_flag_disables_evaluation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "include_eval_data", False)
-    result = asyncio.run(_service(AsyncMock(return_value=[]))._build_evaluation("a", []))
-    assert result is None
+    service = _service(AsyncMock(return_value=[]))
+    assert asyncio.run(service.query("q")).evaluation is None
 
 
 def test_embed_failure_gives_none_answer_similarity() -> None:

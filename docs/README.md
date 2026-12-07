@@ -12,6 +12,7 @@ The FastAPI backend ingests PDF/TXT documents into SQLite + sqlite-vec and answe
 | [routers.md](routers.md) | HTTP endpoints and additive compatibility |
 | [services.md](services.md) | Ingestion, persistence, retrieval, and chat services |
 | [tools-and-tests.md](tools-and-tests.md) | Utilities and deterministic test suites |
+| [evaluation.md](evaluation.md) | RAGAS scoring and retrieval-quality reports |
 
 ## Component map
 
@@ -27,7 +28,7 @@ flowchart LR
     DS --> DB[DocumentDB]
     CS --> RS
     RS --> VS
-    CS --> OC[OllamaClient]
+    CS --> OC[Ollama or Gemini client]
     VS --> EP[EmbeddingProvider]
     DB --> SQL[(SQLite)]
     VS --> SQL
@@ -44,4 +45,4 @@ Raw retrieval: `GET /search/` uses the same hybrid `RetrievalService` without an
 
 ## Wiring convention
 
-Services are created once in `main.py`'s lifespan and registered through each router's module-level `set_services(...)`. FastAPI `Depends` is not used for service injection.
+`container.build_container` creates every service once at startup; `main.py`'s lifespan stores the result on `app.state.container`. Routers receive services through the `Depends` functions in `routers/dependencies.py`. Tests replace a service with `app.dependency_overrides[get_chat_service] = ...`.
