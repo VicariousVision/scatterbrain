@@ -47,16 +47,22 @@ def cmd_ask(args) -> None:
 def cmd_score(args) -> None:
     from evaluation import ragas_scoring
 
-    df = ragas_scoring.score(_answers(args), judge_model=args.judge_model)
-    print(df[["id", "type", *ragas_scoring.METRIC_NAMES]].to_string(index=False))
+    from evaluation import ragas_plots
+
+    judge = ragas_scoring.build_judge(args.judge, args.judge_model)
+    print(f"Judge: {judge.provider} / {judge.model}")
+    df = ragas_scoring.score(_answers(args), judge)
+    print(df[["id", "type_name", *ragas_scoring.METRIC_NAMES, "source_hit"]].round(3).to_string(index=False))
     print("\nMean by question type:")
     print(ragas_scoring.mean_by_type(df).round(3).to_string())
     print("\nOverall mean:")
     print(df[ragas_scoring.METRIC_NAMES].mean().round(3).to_string())
-    RESULTS_DIR.mkdir(exist_ok=True)
-    out = RESULTS_DIR / f"ragas-{datetime.now():%Y%m%d-%H%M%S}.csv"
-    df.to_csv(out, index=False)
-    print(f"\nSaved {out}")
+    run_dir = RESULTS_DIR / f"ragas-{datetime.now():%Y%m%d-%H%M%S}"
+    run_dir.mkdir(parents=True)
+    df.to_csv(run_dir / "scores.csv", index=False)
+    for name, plot in ragas_plots.ALL_PLOTS.items():
+        plot(df).savefig(run_dir / f"{name}.png", dpi=150)
+    print(f"\nSaved scores.csv and graphs in {run_dir}")
 
 
 def cmd_report(args) -> None:
@@ -92,9 +98,12 @@ def main(argv: list[str] | None = None) -> None:
     _add_common(ask)
     ask.set_defaults(func=cmd_ask)
 
-    score = sub.add_parser("score", help="ask (cached), then score with RAGAS (Gemini judge)")
+    score = sub.add_parser("score", help="ask (cached), then score with RAGAS")
     _add_common(score)
-    score.add_argument("--judge-model", default=None, help="default: GEMINI_MODEL from .env")
+    score.add_argument("--judge", default="ollama", choices=["ollama", "gemini"],
+                       help="who grades the answers (default: local ollama)")
+    score.add_argument("--judge-model", default=None,
+                       help="default: JUDGE_MODEL from .env, else qwen2.5:7b / gemini-3.5-flash-lite")
     score.set_defaults(func=cmd_score)
 
     report = sub.add_parser("report", help="similarity tables and graphs from cached answers")

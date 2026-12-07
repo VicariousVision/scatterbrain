@@ -7,6 +7,8 @@ hypothesis==6.168.1
 ragas==0.4.3
 # ragas 0.4.3 imports langchain_community.chat_models.vertexai, removed in 0.4.2.
 langchain-community==0.4.1
+# Local Ollama judge (default) for RAGAS.
+langchain-ollama==1.2.0
 # Gemini judge + embeddings for ragas.ipynb (4.4.0 keeps langchain-core 1.6.5).
 langchain-google-genai==4.4.0
 # Retrieval report (python -m evaluation report, retrieval_quality.ipynb).
