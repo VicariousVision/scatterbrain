@@ -1,0 +1,549 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{graphicx}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage[most]{tcolorbox}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{xcolor}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}
+\usepackage[capitalise,noabbrev]{cleveref}
+
+\graphicspath{{figures/}}
+\setlength{\emergencystretch}{2em}
+\tcbset{colback=black!3,colframe=black!45,fonttitle=\bfseries\small,fontupper=\small,
+  boxrule=0.4pt,arc=1pt,left=4pt,right=4pt,top=3pt,bottom=3pt,breakable}
+
+\input{tables/macros}
+
+\title{Evaluating a Clause-Aware Vector Retrieval-Augmented Question-Answering System\\
+  on South African Exchange Control Regulations with RAGAS}
+\author{\texttt{scatterbrain} evaluation report}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+% ------------------------------------------------------------------------------------------
+\begin{abstract}
+\noindent
+We evaluate \texttt{scatterbrain}, a local retrieval-augmented question-answering system that
+answers from clause-level chunks of the \emph{Currency and Exchanges Manual for Authorised
+Dealers}. On a \nQuestions-question test set, scored with five RAGAS metrics by a local
+\texttt{qwen2.5:7b} judge, the system obtains a mean faithfulness of \meanFaithfulness\ (95\,\%
+CI \ciLowFaithfulness--\ciHighFaithfulness), answer relevancy of \meanAnswerRelevancy, answer
+correctness of \meanAnswerCorrectness\ (\ciLowAnswerCorrectness--\ciHighAnswerCorrectness),
+context precision of \meanContextPrecision\ and context recall of \meanContextRecall. A clause
+from the gold section is retrieved for \clauseHitCount\ questions, and the system refused only
+\nRefusals\ question. As with the companion knowledge-graph system (Legal GraphRAG), most wrong
+answers arise after retrieval: the model answers a yes/no question without the ``no'', or
+picks a neighbouring provision. Because both systems were evaluated with an identical protocol,
+we also report a paired comparison. No metric differs significantly after correction for
+multiple testing; the largest difference is lower context precision for \texttt{scatterbrain}
+(\diffContextPrecision, uncorrected $p=\pContextPrecision$), while it answers about five times
+faster. A manual review finds several judge errors, so the absolute scores are best read as a
+reproducible baseline.
+\end{abstract}
+
+% ------------------------------------------------------------------------------------------
+\section{Introduction}
+
+Retrieval-augmented generation (RAG) grounds a language model's answer in passages retrieved
+from a document collection~\citep{lewis2020rag}. The quality of such a system depends on two
+stages that can fail independently: retrieval may miss the passage that holds the answer, and
+generation may misread or ignore a passage that was retrieved. Regulatory texts make both
+failures likely. They are long, organised in deep clause hierarchies, full of near-identical
+provisions that differ in one condition, and a confident wrong answer has real cost.
+
+\texttt{scatterbrain} addresses the retrieval half with a document model that follows the
+manual's structure: each chunk is a clause, it knows its clause path (for example
+\texttt{B.11(B)(i)}) and its parent section, and retrieval adds continuation and
+cross-referenced clauses when they are needed. This report asks:
+\begin{enumerate}
+  \item[\textbf{RQ1}] How faithful, relevant and correct are the system's answers?
+  \item[\textbf{RQ2}] How good is retrieval, and how much of the answer quality does it explain?
+  \item[\textbf{RQ3}] Which kinds of question does the system handle poorly, and why?
+  \item[\textbf{RQ4}] How does it compare with Legal GraphRAG, a knowledge-graph system
+    evaluated on the same questions with the same protocol?
+\end{enumerate}
+
+% ------------------------------------------------------------------------------------------
+\section{System under test}\label{sec:system}
+
+\texttt{scatterbrain} is a FastAPI service with a SQLite database and the \texttt{sqlite-vec}
+extension for vector search. All models run locally in Ollama.
+
+\paragraph{Ingestion.} The PDF is parsed into pages and blocks, and legal documents are split
+\emph{clause-first}: each clause becomes a child chunk of about 900 characters (450 minimum,
+1\,400 maximum); a clause that is longer is split with 120 characters of overlap, and
+neighbouring clauses are never merged. Each child records its clause path, section, printed
+page, revision date and any cross-references it contains, and belongs to a parent section of
+up to 8\,000 characters. The evaluated index holds 1\,320 child chunks and 513 parent sections of
+the manual~\citep{sarb2026manual}. Children are embedded with
+\texttt{\appEmbedder}~\citep{nussbaum2024nomic} (768 dimensions).
+
+\paragraph{Retrieval.} The question is embedded and the \candidatePool\ nearest children are
+taken as candidates (dense retrieval~\citep{karpukhin2020dpr}). Clause identifiers named in the
+question are resolved exactly and added. Candidates are then re-scored with three
+deterministic boosts: $+1.0$ for a clause named in the question, $+0.35$ for a shared amount or
+reporting code, and $+0.20$ for a shared defined term or acronym. Diversification keeps at most
+two children per parent and three per section, down to \topK\ \emph{primary} excerpts. Each
+primary excerpt is shown with its parent section as governing context, and three kinds of
+\emph{supporting} excerpt can follow it: the continuation of a split clause, the next clause for
+list-type questions, and the target of a cross-reference. Of the \nExcerpts\ excerpts shown to
+the model over the test set, \nSupportExcerpts\ (\shareSupport\,\%) are supporting excerpts.
+
+\paragraph{Generation.} The answering model is \texttt{\appModel}~\citep{gemma4} with an
+\numCtx-token context window, thinking disabled, and Ollama's default sampling for this model
+(temperature 1.0, top-$k$ 64, top-$p$ 0.95). Excerpts are added in rank order until a
+character budget derived from the context window is used up. The system prompt requires an
+answer from the documents only, a citation of every source by its clause label, and a plain
+statement when the documents do not contain the answer. Each test question is sent once through
+\texttt{POST /chat/query} with no conversation history.
+
+% ------------------------------------------------------------------------------------------
+\section{Evaluation method}\label{sec:method}
+
+The protocol is the one used for Legal GraphRAG, applied without change so that the two
+reports can be compared question by question.
+
+\subsection{Test set}
+
+The test set has \nQuestions\ questions written from the manual, each with a reference answer,
+the gold passage(s) it was written from, and the gold clause(s) (for example
+\texttt{B.11(B)(i)}). Questions fall into \nTypes\ types: \emph{fact lookup} (a single stated
+fact), \emph{definition} (a term from section A.1), \emph{scenario} (applying a rule to a
+described case), \emph{limit / amount} (a numeric threshold) and \emph{procedure} (a set of
+required steps). \Cref{tab:types} lists the counts.
+
+\begin{table}[ht]
+  \centering
+  \caption{Question types in the test set.}\label{tab:types}
+  \begin{tabular}{llr}
+    \toprule
+    Type & Example & $n$ \\
+    \midrule
+    Fact lookup    & Maximum Rand notes a resident may export & 8 \\
+    Definition     & How is ``affected person'' defined?       & 6 \\
+    Scenario       & Advance payment above R10 million         & 7 \\
+    Limit / amount & Funding ratio for residential property    & 5 \\
+    Procedure      & Steps when a transaction may breach rules & 8 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Metrics}
+
+We use the five classic RAGAS metrics~\citep{es2024ragas} through \texttt{ragas.evaluate}
+(\texttt{ragas} 0.4.3). Each lies in $[0,1]$, higher is better. Let $q$ be the question, $a$ the
+answer, $C=(c_1,\dots,c_K)$ the excerpts shown to the model in rank order and $r$ the reference
+answer.
+
+\begin{description}
+  \item[Faithfulness] The judge splits $a$ into atomic claims and checks each against $C$:
+    \[ F = \frac{|\{\text{claims in } a \text{ supported by } C\}|}{|\{\text{claims in } a\}|}. \]
+  \item[Answer relevancy] The judge writes $N=3$ questions that $a$ would answer; the score
+    is the mean cosine similarity between their embeddings and the embedding of $q$, and 0 if
+    the judge marks $a$ as non-committal.
+  \item[Answer correctness] A weighted sum of factual and semantic agreement with $r$:
+    $0.75\cdot F_1 + 0.25\cdot\cos(e_a, e_r)$, where $F_1 = \mathrm{TP}/(\mathrm{TP} +
+    \tfrac12(\mathrm{FP}+\mathrm{FN}))$ over claims classified by the judge.
+  \item[Context precision] The judge marks each $c_k$ as useful for producing $r$
+    ($v_k\in\{0,1\}$); the score is $\sum_k \mathrm{P@}k\cdot v_k \,/\, \sum_k v_k$, which rewards
+    useful excerpts ranked early.
+  \item[Context recall] The share of claims in $r$ that the judge can attribute to $C$.
+\end{description}
+Faithfulness and answer relevancy are \emph{generation} metrics that need no reference;
+context precision and recall are \emph{retrieval} metrics; answer correctness measures the end
+result. All excerpts in $C$, supporting ones included, are passed to RAGAS, because all of them
+were shown to the model.
+
+\subsection{Judge}
+
+The judge is \texttt{qwen2.5:7b}~\citep{qwen2024qwen25} in Ollama at temperature 0 with a
+16\,384-token context window; \texttt{nomic-embed-text} provides the embeddings. Calls run one at
+a time with a 600\,s timeout and up to 10 retries. A metric the judge cannot produce is recorded
+as missing and excluded from that metric's mean; this did not happen in this run. Each question
+is scored in its own \texttt{evaluate} call so that the run can resume; the metric computations
+are identical to one batched call. The judge is a different model from the answering model, so
+self-preference~\citep{panickssery2024selfpref} does not apply to \texttt{scatterbrain}.
+
+\subsection{Judge-free retrieval checks}\label{sec:retrieval}
+
+Two checks need no language model. The \emph{clause hit} is \texttt{scatterbrain}'s own
+measure: a question is a hit when any excerpt's clause path matches a gold clause, where a
+clause matches its own sub-clauses and parents (\texttt{B.4(A)} matches \texttt{B.4(A)(i)}). The
+\emph{gold-passage coverage} is the text measure used for Legal GraphRAG, whose chunks have no
+clause paths. For a gold passage $g$ with distinct lower-cased word set $W(g)$,
+\[ \mathrm{cov}(g) = \max_{k} \frac{|W(g)\cap W(c_k)|}{|W(g)|}, \]
+averaged over the question's gold passages; coverage of at least 0.8 counts as a
+\emph{gold-passage hit}. Coverage is the only retrieval measure computed the same way for both
+systems.
+
+\subsection{Statistics}
+
+We report means with 95\,\% percentile bootstrap intervals (\nBootstrap\ resamples, fixed
+seed)~\citep{efron1993bootstrap}, together with medians, because RAGAS scores are bounded and
+often bimodal. Associations use Spearman's rank correlation $\rho$. For the comparison with
+Legal GraphRAG (\cref{sec:compare}) each question is a matched pair. We report the mean paired
+difference $\bar d$ (\texttt{scatterbrain} minus GraphRAG) with a bootstrap interval, a
+two-sided Wilcoxon signed-rank test that drops zero differences~\citep{wilcoxon1945}, the
+matched-pairs rank-biserial correlation $r_{rb}$ as effect size~\citep{kerby2014rbc}, and
+Holm-adjusted $p$-values over the five metrics~\citep{holm1979}. With $n=\nQuestions$ the tests
+have low power: only large differences can be detected, and a non-significant result is not
+evidence of equality.
+
+% ------------------------------------------------------------------------------------------
+\section{Results}\label{sec:results}
+
+\subsection{Overall quality (RQ1)}
+
+\Cref{tab:overall} and \cref{fig:overall} summarise the five metrics.
+
+\begin{table}[ht]
+  \centering
+  \caption{RAGAS scores over all questions. CI: 95\,\% bootstrap interval of the mean.
+    $\geq 0.8$: share of questions scoring at least 0.8. The last two columns split the mean
+    by whether the system answered or refused (one refusal).}\label{tab:overall}
+  \resizebox{\linewidth}{!}{\input{tables/overall}}
+\end{table}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.75\linewidth]{overall}
+  \caption{Mean score per metric with 95\,\% bootstrap intervals.}\label{fig:overall}
+\end{figure}
+
+The system's answers are grounded and on topic. \nFaithOne\ of \nQuestions\ answers make no
+claim the judge could not find in the context (median faithfulness \medianFaithfulness), and
+answer relevancy is high and tightly spread (\meanAnswerRelevancy, CI
+\ciLowAnswerRelevancy--\ciHighAnswerRelevancy). Answer correctness is the weakest end-to-end
+metric at \meanAnswerCorrectness, and its median of \medianAnswerCorrectness\ shows that this is
+not caused by a few outliers: \nCorrectHigh\ answers score at least 0.8 and \nCorrectLow\ score
+below 0.5. As for Legal GraphRAG, the gap between faithfulness and correctness is the main
+finding. The model mostly says what its excerpts say, but what it says does not always answer
+the question in the way the reference does (\cref{sec:errors}).
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.85\linewidth]{distribution}
+  \caption{Score distributions. Boxes show quartiles, the red line the median and the diamond
+    the mean; each dot is one question, coloured by type.}\label{fig:distribution}
+\end{figure}
+
+\Cref{fig:distribution} shows the shape behind the means. Faithfulness and context recall are
+bimodal: most questions sit at 1.0 and a few near 0. Answer relevancy has a single score of 0
+(T5-01), an on-topic answer that the judge labelled non-committal; without it the mean rises
+from \meanAnswerRelevancy\ to 0.83. Context precision is spread evenly over the whole range, and
+answer correctness is spread from 0.13 to 0.98.
+
+The single refusal (T2-06, the definition of ``immigrants'') is a false refusal: the definition
+is in section A.1 but was not retrieved (\cref{sec:errors}). Its relevancy of
+\meanRefusedAnswerRelevancy\ is itself a judge error, since a refusal should be scored as
+non-committal.
+
+\subsection{Retrieval and its effect on answers (RQ2)}
+
+\begin{table}[ht]
+  \centering
+  \caption{Retrieval, refusal and cost statistics.}\label{tab:system}
+  \input{tables/system}
+\end{table}
+
+Retrieval finds the right part of the manual for nearly every question. A gold clause is among
+the excerpts for \clauseHitCount\ questions (\clauseHitRate\,\%), and the judge's context recall
+is \meanContextRecall\ (median \medianContextRecall). The text-based coverage check is lower,
+with \hitCount\ gold-passage hits (\hitRate\,\%) at a mean coverage of \meanCoverage. The two
+checks disagree because they measure different things. A clause hit only requires one excerpt
+from the right clause tree, while coverage asks for most of the gold passage's words in a
+\emph{single} excerpt. Gold passages that span several sub-clauses are spread over several
+\texttt{scatterbrain} chunks by design, so no single chunk reaches 0.8 even when all of them are
+retrieved (T4-04 and T5-05, for example, are clause hits with coverage 0.65 and 0.72).
+Coverage correlates strongly with the judge's context recall ($\rho=\corrCoverageRecall$,
+\cref{fig:coverage}), which supports the judge's retrieval grades.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{coverage}
+  \caption{Left: distribution of gold-passage word coverage; the dashed line is the hit
+    threshold (0.8). Right: coverage against the judge's context recall.}\label{fig:coverage}
+\end{figure}
+
+Context precision is the weakest metric (\meanContextPrecision). The system shows the model a
+median of \medianContexts\ excerpts, of which \topK\ are search hits and the rest are
+continuations, neighbours and cross-references. Many of these are needed to state a rule
+completely but are not needed to reproduce the short reference answer, and the judge marks them
+as not useful. Precision is therefore partly a property of the reference answers: a terse
+reference such as ``Six-monthly.'' (T1-04) makes every excerpt but one look redundant.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{retrieval_vs_generation}
+  \caption{Left: context recall against answer correctness. Right: context precision against
+    faithfulness. Points are jittered slightly to show ties.}\label{fig:retgen}
+\end{figure}
+
+Retrieval explains part of the answer quality but not most of it. Context recall correlates
+moderately with answer correctness ($\rho=\corrRecallCorrectness$, \cref{fig:retgen}). All
+three questions with zero recall are answered wrongly: T2-06 and T5-06 have the two lowest
+correctness scores of the test set, and T1-03 (0.57) wrongly states that the bank is not
+listed. But \nFullRecallWrong\
+of the \nFullRecall\ questions with full context recall still have answer correctness below
+0.5, so a complete context is no guarantee of a correct answer.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.5\linewidth]{correlation}
+  \caption{Spearman correlations between the five metrics (lower triangle).}\label{fig:corr}
+\end{figure}
+
+The metrics are only weakly related to one another (\cref{fig:corr}). Faithfulness and answer
+correctness are nearly independent ($\rho=\corrFaithCorrectness$): a fully supported answer can
+still miss the point of the question. The two retrieval metrics correlate at
+$\rho=\corrPrecRecall$. No single metric therefore summarises the system.
+
+\subsection{Performance by question type (RQ3)}
+
+\begin{table}[ht]
+  \centering
+  \caption{Mean score by question type. Bold marks the best type for each metric.}\label{tab:bytype}
+  \input{tables/by_type}
+\end{table}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.85\linewidth]{by_type}
+  \caption{Mean score by question type and metric.}\label{fig:bytype}
+\end{figure}
+
+\Cref{tab:bytype,fig:bytype} break the scores down by type. With 5 to 8 questions per type,
+these differences are descriptive. \emph{\worstTypeCorrectness} questions have the lowest
+answer correctness (\worstTypeCorrectnessValue) despite the highest faithfulness (0.95) and,
+jointly with fact lookups, the highest context recall (0.88). This is the clearest form of the faithfulness--correctness gap: the system
+retrieves the governing rule and restates it accurately, but does not apply it to the case in
+the question. In T3-01 and T3-05 it lists the thresholds without saying ``no''; in T3-02 it says
+``yes'' to a question whose answer is ``no, only for approved investments''.
+\emph{\bestTypeCorrectness} questions are answered best (\bestTypeCorrectnessValue), as single
+stated facts suit clause-level retrieval. \emph{Procedures} have the lowest context precision
+(0.42): their answers draw on several sibling clauses, which increases the number of excerpts
+the judge must rank. \emph{Definitions} are retrieved well (coverage 0.90), which suggests the
+defined-term boost works, with the exception of T2-06. \Cref{fig:heatmap} shows that failures
+are concentrated in a few questions rather than spread evenly.
+
+\begin{figure}[p]
+  \centering
+  \includegraphics[height=0.85\textheight]{heatmap}
+  \caption{Every question $\times$ metric, grouped by type. $\dagger$ marks a refusal; grey
+    cells would mark judge failures (none occurred).}\label{fig:heatmap}
+\end{figure}
+
+\subsection{Error analysis}\label{sec:errors}
+
+The three questions with the lowest answer correctness are shown below with their scores.
+
+\input{tables/worst}
+
+Reading every answer with correctness below 0.5 by hand shows four failure modes, and also
+some errors of the judge.
+
+\begin{enumerate}
+  \item \textbf{Answering the rule, not the question.} The most frequent mode. For yes/no and
+    scenario questions the model restates the rule and leaves the verdict implicit (T3-01,
+    T3-05) or states the wrong verdict while giving the right condition (T3-02). These
+    answers are faithful by construction, which is why scenario questions combine the highest
+    faithfulness with the lowest correctness.
+  \item \textbf{Neighbouring provision.} The retrieved context holds a related rule from the
+    same section, and the model answers from it. For T5-06, the information a DTMC must furnish
+    when registering, the system retrieved the conditions for financial-services DTMCs in
+    B.2(E)(iii) instead of the list in B.2(E)(i)(b), and answered with those conditions.
+  \item \textbf{Retrieval miss.} The definition of ``immigrants'' (T2-06) is a short entry in
+    the A.1 glossary that was not among the candidates, so the model correctly reported that
+    its context did not contain it. For T1-03 the table of Authorised Dealers was retrieved
+    but not the row naming Standard Chartered Bank, and the model wrongly concluded that it is
+    not listed, offering The Standard Bank of South Africa instead.
+  \item \textbf{Incomplete list.} For procedures with four or more required steps (T5-02,
+    T5-09), the answer gives some steps and adds others from nearby clauses.
+\end{enumerate}
+
+\noindent The review also found judge errors that move individual scores substantially. T2-03
+reproduces the reference definition of a DTMC word for word, yet receives answer correctness
+0.21 and context precision 0.00; without it, mean correctness changes only from
+\meanAnswerCorrectness\ to 0.61, but the per-question gap to Legal GraphRAG on this item (0.95)
+is entirely a judge artefact. T1-04 gives the right answer (``six-monthly'') with extra correct
+detail and receives 0.48, because the extra detail counts as claims absent from the one-word
+reference. T3-04 opens with the correct ``No'' and the correct 50\,\% cap but receives 0.45,
+because it does not repeat the reference's worked figure (R6 million). T5-01 is relevant but
+scored 0, and the refusal T2-06 is scored as highly relevant.
+Every score near 0 or 1 should therefore be checked by hand before it is used as evidence about
+a single question.
+
+\subsection{Latency}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{latency}
+  \caption{Answer latency on an Apple-silicon laptop (left), and against answer length
+    (right).}\label{fig:latency}
+\end{figure}
+
+Answers take \medianLatency\,s at the median, including embedding, retrieval and generation on
+a laptop with all models local (\cref{fig:latency}). Latency rises with
+answer length ($\rho=0.77$), so generation, not retrieval, dominates it. Grading is about 25 times slower than
+answering: the judge needs \medianJudgeSeconds\,s per question for the five metrics.
+
+% ------------------------------------------------------------------------------------------
+\section{Comparison with Legal GraphRAG (RQ4)}\label{sec:compare}
+
+Legal GraphRAG answers from a Neo4j knowledge graph: it retrieves six chunks of about
+1\,200 characters with hybrid vector and full-text search and expands each with the entities and
+relations linked to it, which gives a median context of \baseMedianContextChars\ characters
+against \medianContextChars\ for \texttt{scatterbrain}. Its answering model is
+\texttt{qwen2.5:7b}, the same model as the judge. Both systems were run on the same questions
+with the same judge, metrics and settings, so each question gives a matched pair of scores.
+
+\begin{table}[ht]
+  \centering
+  \caption{Paired comparison over the \nQuestions\ questions. SB: \texttt{scatterbrain}; GR:
+    Legal GraphRAG. $\bar d$: mean of SB $-$ GR with 95\,\% bootstrap interval. $p$: two-sided
+    Wilcoxon signed-rank test; $p_{\text{Holm}}$: adjusted over the five metrics. $r_{rb}$:
+    rank-biserial effect size (positive favours SB). W/T/L: questions where SB scores higher,
+    equal, lower.}\label{tab:compare}
+  \resizebox{\linewidth}{!}{\input{tables/comparison}}
+\end{table}
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=\linewidth]{comparison}
+  \caption{Left: mean score per metric for both systems with 95\,\% bootstrap intervals. Right:
+    mean paired difference with 95\,\% bootstrap interval; the dashed line marks no
+    difference.}\label{fig:compare}
+\end{figure}
+
+\Cref{tab:compare,fig:compare} give the result. After Holm correction no metric differs
+significantly (\nSignificant\ of 5 at $\alpha=0.05$). The two systems are close on faithfulness
+(\meanFaithfulness\ against \baseMeanFaithfulness), answer correctness (\meanAnswerCorrectness\
+against \baseMeanAnswerCorrectness, $\bar d=\diffAnswerCorrectness$, CI
+\diffLowAnswerCorrectness\ to \diffHighAnswerCorrectness) and context recall. Two differences are
+large enough to discuss.
+
+\paragraph{Context precision is lower for \texttt{scatterbrain}} ($\bar d=\diffContextPrecision$,
+CI \diffLowContextPrecision\ to \diffHighContextPrecision, uncorrected $p=\pContextPrecision$,
+$p_{\text{Holm}}=\pHolmContextPrecision$). The interval excludes zero, but the test does not
+survive correction. The difference is consistent with how the two systems build their context.
+GraphRAG's six excerpts are large, so each one is likely to contain some useful sentence and be
+marked useful. \texttt{scatterbrain}'s excerpts are single clauses plus supporting clauses, and
+several of them are not needed for the reference answer. Lower precision here reflects finer
+granularity more than worse ranking: GraphRAG achieves its precision with about six times more
+context per question.
+
+\paragraph{Answer relevancy is higher for \texttt{scatterbrain}} ($\bar d=\diffAnswerRelevancy$,
+CI \diffLowAnswerRelevancy\ to \diffHighAnswerRelevancy, uncorrected $p=\pAnswerRelevancy$). The
+bootstrap interval excludes zero, but the rank test does not detect a difference, because the
+mean is driven by a few large gaps. GraphRAG has five relevancy scores of 0, four of them judge
+errors on on-topic answers, against one for \texttt{scatterbrain}. This difference is therefore
+mostly a difference in how often the judge failed, not in answer quality.
+
+\begin{figure}[ht]
+  \centering
+  \includegraphics[width=0.48\linewidth]{paired_correctness}
+  \caption{Answer correctness per question for both systems. Points above the diagonal favour
+    \texttt{scatterbrain}; labelled points differ by at least 0.4.}\label{fig:paired}
+\end{figure}
+
+\paragraph{Per question,} the systems fail on different items (\cref{fig:paired}); per-question
+correctness correlates only at $\rho=0.38$. \texttt{scatterbrain} scores much higher on T2-02
+and T2-04, two definitions on which GraphRAG scored below 0.2, and on T1-03, where GraphRAG
+refused although its context named the bank. GraphRAG scores much higher on T5-06, a genuine
+retrieval miss for \texttt{scatterbrain} (the answer spans several sub-clauses), on T4-03,
+where \texttt{scatterbrain}'s answer is correct but longer, and on T2-03, a judge error
+(\cref{sec:errors}). Large per-question gaps are thus a mix of real differences and judge
+noise. Six questions score below 0.5 on both systems (T1-04, T2-06, T3-02, T3-04, T5-02,
+T5-09): two multi-step procedures, two yes/no questions with a qualified answer, a glossary
+entry and a one-word reference. The shared yes/no failures (T3-02 is answered ``yes'' by both)
+point to a generation weakness common to both answering models.
+
+\paragraph{Cost.} \texttt{scatterbrain} answers in \medianLatency\,s at the median against
+\baseMedianLatency\,s for GraphRAG, and refuses \nRefusals\ question against \baseRefusals.
+
+\paragraph{Interpretation.} The comparison is between two whole systems, not between vector and
+graph retrieval. The systems differ in answering model (\texttt{gemma4:e4b-mlx} against
+\texttt{qwen2.5:7b}), chunking, context size and prompt, and any of these could explain a
+difference. GraphRAG is also graded by its own answering model, which may favour it
+(\cref{sec:threats}). Within these limits, the evidence supports a modest claim: on this test
+set, clause-level vector retrieval reaches the same answer quality as the knowledge-graph system
+with about a sixth of the context and a fifth of the latency, and neither system is reliable on
+questions that require applying a rule to a case.
+
+% ------------------------------------------------------------------------------------------
+\section{Threats to validity}\label{sec:threats}
+
+\begin{description}
+  \item[Judge reliability.] A 7B judge makes visible errors in both directions
+    (\cref{sec:errors}). Aggregates are fairly robust to them (removing T2-03 changes mean
+    correctness by 0.01), but individual scores are not.
+  \item[Asymmetric self-grading.] The judge is independent of \texttt{scatterbrain}'s
+    answering model but identical to GraphRAG's. LLM judges tend to favour their own
+    output~\citep{zheng2023judge,panickssery2024selfpref}, which would bias the comparison
+    towards GraphRAG. Re-grading both systems with a third model would bound this effect.
+  \item[Sampling.] Answers were generated once at temperature 1.0, the model's default. A
+    different sample could give a different answer, especially for the yes/no questions, so the
+    per-question results carry generation noise that a single run cannot estimate. Repeated runs,
+    or temperature 0, would separate system quality from sampling luck.
+  \item[Sample size.] With $n=\nQuestions$ the 95\,\% intervals span 0.10 to 0.25 depending on the
+    metric, per-type results rest on 5 to 8 questions, and the paired tests detect only large
+    effects.
+  \item[Test-set provenance.] The questions, references and gold passages were written from
+    \texttt{scatterbrain}'s own text extraction and clause structure. This may favour it in the
+    clause-hit and coverage checks, and in the comparison. The type labels were inferred from the
+    questions and some fit loosely. References are short, which penalises complete answers in
+    answer correctness and context precision.
+  \item[Version drift.] The two runs used \texttt{ragas} 0.4.3 (\texttt{scatterbrain}) and
+    0.4.4 (GraphRAG), about two weeks apart. The metric prompts did not change between these patch
+    versions to our knowledge, but we did not verify this.
+\end{description}
+
+% ------------------------------------------------------------------------------------------
+\section{Conclusion}\label{sec:conclusion}
+
+\texttt{scatterbrain} answers questions about the exchange control manual with grounded,
+relevant answers (faithfulness \meanFaithfulness, answer relevancy \meanAnswerRelevancy) and
+retrieves a gold clause for \clauseHitRate\,\% of questions, but only about three fifths of the
+expected answer content is right (answer correctness \meanAnswerCorrectness). The errors lie
+mainly in generation, and their most common form is restating the rule without answering the
+question that was asked. Retrieval misses are rare and concentrated in short glossary entries
+and long tables. Against Legal GraphRAG, evaluated with an identical protocol, no metric
+differs significantly; \texttt{scatterbrain} uses far less context and answers about five times
+faster, at the price of lower context precision.
+
+Three changes follow from the analysis. First, the prompt should ask the model to give a direct
+verdict (``yes'', ``no'', a figure) before the supporting rule, which targets the dominant
+failure mode. Second, an exact-match or keyword index over the A.1 glossary and the table of
+Authorised Dealers would close most of the retrieval misses. Third, the evaluation itself should
+be strengthened by re-grading both systems with an independent judge, repeating generation
+several times or at temperature 0, and extending the test set, so that differences of the size
+seen here can be tested with adequate power.
+
+\paragraph{Reproducibility.} From the repository root, with the backend and Ollama running:
+\texttt{backend/\allowbreak .venv/\allowbreak bin/\allowbreak python -m evaluation.report all}. Answers, scores, the per-question
+CSV, the comparison CSV and a JSON summary are written to \texttt{evaluation/\allowbreak report/\allowbreak results/};
+this document's figures, tables and every number in the text are regenerated from them. The
+Legal GraphRAG scores used for the comparison are a copy of that report's
+\texttt{results/\allowbreak scores.csv} in \texttt{evaluation/\allowbreak report/\allowbreak data/}.
+
+\bibliographystyle{plainnat}
+\bibliography{references}
+
+\appendix
+\section{Per-question scores}\label{app:perq}
+{\small \input{tables/per_question}}
+$^\dagger$ The system refused to answer.
+
+\end{document}
