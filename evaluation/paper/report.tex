@@ -45,11 +45,13 @@ context precision of \meanContextPrecision\ and context recall of \meanContextRe
 from the gold section is retrieved for \clauseHitCount\ questions, and the system refused only
 \nRefusals\ question. As with the companion knowledge-graph system (Legal GraphRAG), most wrong
 answers arise after retrieval: the model answers a yes/no question without the ``no'', or
-picks a neighbouring provision. Because both systems were evaluated with an identical protocol,
-we also report a paired comparison. No metric differs significantly after correction for
-multiple testing; the largest difference is lower context precision for \texttt{scatterbrain}
-(\diffContextPrecision, uncorrected $p=\pContextPrecision$), while it answers about five times
-faster. A manual review finds several judge errors, so the absolute scores are best read as a
+picks a neighbouring provision. Because both systems were evaluated with an identical protocol
+and the same answering model, we also report a paired comparison. Answer correctness is nearly
+equal (\diffAnswerCorrectness). Only answer relevancy differs significantly after correction for
+multiple testing (\diffAnswerRelevancy, $p_{\text{Holm}}=\pHolmAnswerRelevancy$), mostly because
+GraphRAG's answers hedge more often; context precision is lower for \texttt{scatterbrain}
+(\diffContextPrecision, $p_{\text{Holm}}=\pHolmContextPrecision$), and it answers about twice as
+fast. A manual review finds several judge errors, so the absolute scores are best read as a
 reproducible baseline.
 \end{abstract}
 
@@ -376,8 +378,8 @@ some errors of the judge.
 \noindent The review also found judge errors that move individual scores substantially. T2-03
 reproduces the reference definition of a DTMC word for word, yet receives answer correctness
 0.21 and context precision 0.00; without it, mean correctness changes only from
-\meanAnswerCorrectness\ to 0.61, but the per-question gap to Legal GraphRAG on this item (0.95)
-is entirely a judge artefact. T1-04 gives the right answer (``six-monthly'') with extra correct
+\meanAnswerCorrectness\ to 0.61, and Legal GraphRAG's verbatim answer to the same question
+receives the same score, so this appears to be a stable judge failure on this item. T1-04 gives the right answer (``six-monthly'') with extra correct
 detail and receives 0.48, because the extra detail counts as claims absent from the one-word
 reference. T3-04 opens with the correct ``No'' and the correct 50\,\% cap but receives 0.45,
 because it does not repeat the reference's worked figure (R6 million). T5-01 is relevant but
@@ -405,17 +407,20 @@ answering: the judge needs \medianJudgeSeconds\,s per question for the five metr
 Legal GraphRAG answers from a Neo4j knowledge graph: it retrieves six chunks of about
 1\,200 characters with hybrid vector and full-text search and expands each with the entities and
 relations linked to it, which gives a median context of \baseMedianContextChars\ characters
-against \medianContextChars\ for \texttt{scatterbrain}. Its answering model is
-\texttt{qwen2.5:7b}, the same model as the judge. Both systems were run on the same questions
-with the same judge, metrics and settings, so each question gives a matched pair of scores.
+against \medianContextChars\ for \texttt{scatterbrain}. Its graph was extracted by
+\texttt{qwen2.5:7b}, but for this comparison it answers with \texttt{gemma4:e4b-mlx}, the same
+answering model as \texttt{scatterbrain}, at temperature 0.2. Both systems were run on the same
+questions with the same judge, metrics and settings, so each question gives a matched pair of
+scores, and neither system is graded by its own answering model.
 
 \begin{table}[ht]
   \centering
   \caption{Paired comparison over the \nQuestions\ questions. SB: \texttt{scatterbrain}; GR:
-    Legal GraphRAG. $\bar d$: mean of SB $-$ GR with 95\,\% bootstrap interval. $p$: two-sided
-    Wilcoxon signed-rank test; $p_{\text{Holm}}$: adjusted over the five metrics. $r_{rb}$:
-    rank-biserial effect size (positive favours SB). W/T/L: questions where SB scores higher,
-    equal, lower.}\label{tab:compare}
+    Legal GraphRAG; both answer with \texttt{gemma4:e4b-mlx}. $\bar d$: mean of SB $-$ GR with
+    95\,\% bootstrap interval. $p$: two-sided Wilcoxon signed-rank test; $p_{\text{Holm}}$:
+    adjusted over the five metrics; bold marks $p_{\text{Holm}}<0.05$. $r_{rb}$: rank-biserial
+    effect size (positive favours SB). W/T/L: questions where SB scores higher, equal,
+    lower.}\label{tab:compare}
   \resizebox{\linewidth}{!}{\input{tables/comparison}}
 \end{table}
 
@@ -427,12 +432,23 @@ with the same judge, metrics and settings, so each question gives a matched pair
     difference.}\label{fig:compare}
 \end{figure}
 
-\Cref{tab:compare,fig:compare} give the result. After Holm correction no metric differs
-significantly (\nSignificant\ of 5 at $\alpha=0.05$). The two systems are close on faithfulness
-(\meanFaithfulness\ against \baseMeanFaithfulness), answer correctness (\meanAnswerCorrectness\
-against \baseMeanAnswerCorrectness, $\bar d=\diffAnswerCorrectness$, CI
-\diffLowAnswerCorrectness\ to \diffHighAnswerCorrectness) and context recall. Two differences are
-large enough to discuss.
+\Cref{tab:compare,fig:compare} give the result. The two systems reach almost the same answer
+correctness (\meanAnswerCorrectness\ against \baseMeanAnswerCorrectness, $\bar
+d=\diffAnswerCorrectness$, CI \diffLowAnswerCorrectness\ to \diffHighAnswerCorrectness,
+W/T/L \wtlAnswerCorrectness) and do not differ detectably in faithfulness or context recall.
+After Holm correction, \nSignificant\ of the five metrics differs at $\alpha=0.05$.
+
+\paragraph{Answer relevancy is higher for \texttt{scatterbrain}} ($\bar d=\diffAnswerRelevancy$,
+CI \diffLowAnswerRelevancy\ to \diffHighAnswerRelevancy, $p_{\text{Holm}}=\pHolmAnswerRelevancy$,
+W/T/L \wtlAnswerRelevancy). This is the only significant difference, and its cause is visible in
+the answers. GraphRAG has six relevancy scores of 0 against one for \texttt{scatterbrain}. Five
+of GraphRAG's zeros are answers that contain a hedge such as ``the context does not specify''
+and are labelled non-committal; the sixth, T5-01, is the same judge error in both systems. With
+the same answering model, the more frequent hedging must come from the context or the prompt:
+GraphRAG's long excerpts mix the relevant passage with entity and relation text about related
+provisions, and its prompt states a fixed refusal sentence that the model often paraphrases.
+The difference is therefore real, but it measures how decisively the answer is phrased more
+than whether it is right.
 
 \paragraph{Context precision is lower for \texttt{scatterbrain}} ($\bar d=\diffContextPrecision$,
 CI \diffLowContextPrecision\ to \diffHighContextPrecision, uncorrected $p=\pContextPrecision$,
@@ -444,13 +460,6 @@ several of them are not needed for the reference answer. Lower precision here re
 granularity more than worse ranking: GraphRAG achieves its precision with about six times more
 context per question.
 
-\paragraph{Answer relevancy is higher for \texttt{scatterbrain}} ($\bar d=\diffAnswerRelevancy$,
-CI \diffLowAnswerRelevancy\ to \diffHighAnswerRelevancy, uncorrected $p=\pAnswerRelevancy$). The
-bootstrap interval excludes zero, but the rank test does not detect a difference, because the
-mean is driven by a few large gaps. GraphRAG has five relevancy scores of 0, four of them judge
-errors on on-topic answers, against one for \texttt{scatterbrain}. This difference is therefore
-mostly a difference in how often the judge failed, not in answer quality.
-
 \begin{figure}[ht]
   \centering
   \includegraphics[width=0.48\linewidth]{paired_correctness}
@@ -458,29 +467,31 @@ mostly a difference in how often the judge failed, not in answer quality.
     \texttt{scatterbrain}; labelled points differ by at least 0.4.}\label{fig:paired}
 \end{figure}
 
-\paragraph{Per question,} the systems fail on different items (\cref{fig:paired}); per-question
-correctness correlates only at $\rho=0.38$. \texttt{scatterbrain} scores much higher on T2-02
-and T2-04, two definitions on which GraphRAG scored below 0.2, and on T1-03, where GraphRAG
-refused although its context named the bank. GraphRAG scores much higher on T5-06, a genuine
-retrieval miss for \texttt{scatterbrain} (the answer spans several sub-clauses), on T4-03,
-where \texttt{scatterbrain}'s answer is correct but longer, and on T2-03, a judge error
-(\cref{sec:errors}). Large per-question gaps are thus a mix of real differences and judge
-noise. Six questions score below 0.5 on both systems (T1-04, T2-06, T3-02, T3-04, T5-02,
-T5-09): two multi-step procedures, two yes/no questions with a qualified answer, a glossary
-entry and a one-word reference. The shared yes/no failures (T3-02 is answered ``yes'' by both)
-point to a generation weakness common to both answering models.
+\paragraph{Per question,} answer correctness of the two systems correlates at $\rho=0.62$
+(\cref{fig:paired}), so with the same answering model they tend to succeed and fail on the
+same items. Only three questions differ by 0.4 or more. \texttt{scatterbrain} answers T2-02
+(the definition of foreign currency) correctly, which GraphRAG did not retrieve. GraphRAG
+answers T5-06 and T2-06 better: T5-06 is a genuine retrieval miss for \texttt{scatterbrain},
+whose answer spans several sub-clauses, and on T2-06 both systems fail to retrieve the
+definition of ``immigrants'', but GraphRAG's refusal goes on to state related facts. Seven
+questions score below 0.5 on both systems (T1-04, T2-03, T3-01, T3-02, T3-04, T5-02, T5-09).
+They are two multi-step procedures, three yes/no or scenario questions, a one-word reference and
+the verbatim T2-03 judge error. T3-02 is answered ``yes'' by both, which points to a weakness of
+the answering model, not of either retriever.
 
 \paragraph{Cost.} \texttt{scatterbrain} answers in \medianLatency\,s at the median against
 \baseMedianLatency\,s for GraphRAG, and refuses \nRefusals\ question against \baseRefusals.
 
-\paragraph{Interpretation.} The comparison is between two whole systems, not between vector and
-graph retrieval. The systems differ in answering model (\texttt{gemma4:e4b-mlx} against
-\texttt{qwen2.5:7b}), chunking, context size and prompt, and any of these could explain a
-difference. GraphRAG is also graded by its own answering model, which may favour it
-(\cref{sec:threats}). Within these limits, the evidence supports a modest claim: on this test
-set, clause-level vector retrieval reaches the same answer quality as the knowledge-graph system
-with about a sixth of the context and a fifth of the latency, and neither system is reliable on
-questions that require applying a rule to a case.
+\paragraph{Interpretation.} With the answering model held fixed, the comparison isolates the
+retrieval pipeline and prompt of each system more closely than a comparison of whole systems
+would, but it is still not a clean comparison of vector and graph retrieval. The systems differ
+in chunking, context size, prompt, sampling temperature (1.0 against 0.2) and context window
+(8\,192 against 16\,384 tokens), and GraphRAG's context includes text extracted by the judge's
+model (\cref{sec:threats}). Within these limits, the evidence supports a modest claim: on this
+test set, clause-level vector retrieval reaches the same answer correctness as the
+knowledge-graph system with about a sixth of the context and half the latency, and gives more
+decisive answers. Neither system is reliable on questions that require applying a rule to a
+case.
 
 % ------------------------------------------------------------------------------------------
 \section{Threats to validity}\label{sec:threats}
@@ -489,10 +500,12 @@ questions that require applying a rule to a case.
   \item[Judge reliability.] A 7B judge makes visible errors in both directions
     (\cref{sec:errors}). Aggregates are fairly robust to them (removing T2-03 changes mean
     correctness by 0.01), but individual scores are not.
-  \item[Asymmetric self-grading.] The judge is independent of \texttt{scatterbrain}'s
-    answering model but identical to GraphRAG's. LLM judges tend to favour their own
-    output~\citep{zheng2023judge,panickssery2024selfpref}, which would bias the comparison
-    towards GraphRAG. Re-grading both systems with a third model would bound this effect.
+  \item[Judge's model in the context.] Neither system is graded by its own answering model,
+    but GraphRAG's knowledge graph was extracted by \texttt{qwen2.5:7b}, the judge's model, so
+    part of its context was written by the judge's model. LLM judges tend to favour their own
+    output~\citep{zheng2023judge,panickssery2024selfpref}; if this extends to context, it would
+    bias the context metrics towards GraphRAG. We consider the effect small, as chunk text
+    dominates each excerpt, but it was not measured.
   \item[Sampling.] Answers were generated once at temperature 1.0, the model's default. A
     different sample could give a different answer, especially for the yes/no questions, so the
     per-question results carry generation noise that a single run cannot estimate. Repeated runs,
@@ -519,15 +532,16 @@ retrieves a gold clause for \clauseHitRate\,\% of questions, but only about thre
 expected answer content is right (answer correctness \meanAnswerCorrectness). The errors lie
 mainly in generation, and their most common form is restating the rule without answering the
 question that was asked. Retrieval misses are rare and concentrated in short glossary entries
-and long tables. Against Legal GraphRAG, evaluated with an identical protocol, no metric
-differs significantly; \texttt{scatterbrain} uses far less context and answers about five times
-faster, at the price of lower context precision.
+and long tables. Against Legal GraphRAG, evaluated with an identical protocol and the same
+answering model, answer correctness is nearly equal; \texttt{scatterbrain} gives more decisive
+answers (higher answer relevancy, the only significant difference), uses far less context and
+answers about twice as fast, at the price of lower context precision.
 
 Three changes follow from the analysis. First, the prompt should ask the model to give a direct
 verdict (``yes'', ``no'', a figure) before the supporting rule, which targets the dominant
 failure mode. Second, an exact-match or keyword index over the A.1 glossary and the table of
 Authorised Dealers would close most of the retrieval misses. Third, the evaluation itself should
-be strengthened by re-grading both systems with an independent judge, repeating generation
+be strengthened by re-grading both systems with a larger judge from a third model family, repeating generation
 several times or at temperature 0, and extending the test set, so that differences of the size
 seen here can be tested with adequate power.
 
